@@ -1,0 +1,13 @@
+{
+  "name": "codearena-executor",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Standalone Docker-isolated code execution microservice for CodeArena",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}

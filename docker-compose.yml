@@ -1,0 +1,36 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: codearena-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: codearena
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d codearena"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  executor:
+    build: ./services/executor
+    container_name: codearena-executor
+    restart: unless-stopped
+    environment:
+      PORT: 4001
+      EXECUTOR_SERVICE_TOKEN: "${EXECUTOR_SERVICE_TOKEN:-dev-executor-token-change-me}"
+    ports:
+      - "4001:4001"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres_data:

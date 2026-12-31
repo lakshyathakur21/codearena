@@ -1,0 +1,483 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================
+// ENUMS
+// ============================================================
+
+enum Role {
+  STUDENT
+  ADMIN
+}
+
+enum Difficulty {
+  EASY
+  MEDIUM
+  HARD
+}
+
+enum ProblemStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum EditorialAccess {
+  PUBLIC
+  AFTER_SOLVE
+  LOCKED
+}
+
+enum TestCaseType {
+  SAMPLE
+  HIDDEN
+  EDGE
+  LARGE
+}
+
+enum ProgrammingLanguage {
+  C
+  CPP
+  JAVA
+  PYTHON
+  JAVASCRIPT
+}
+
+enum Verdict {
+  PENDING
+  ACCEPTED
+  WRONG_ANSWER
+  COMPILATION_ERROR
+  RUNTIME_ERROR
+  TIME_LIMIT_EXCEEDED
+  MEMORY_LIMIT_EXCEEDED
+  INTERNAL_ERROR
+}
+
+enum ReportTargetType {
+  DISCUSSION
+  COMMENT
+}
+
+enum ReportStatus {
+  OPEN
+  REVIEWED
+  DISMISSED
+  ACTIONED
+}
+
+// ============================================================
+// AUTHENTICATION & USERS
+// ============================================================
+
+model User {
+  id              String    @id @default(cuid())
+  username        String    @unique
+  email           String    @unique
+  emailVerified   DateTime?
+  passwordHash    String?
+  role            Role      @default(STUDENT)
+  name            String?
+  avatarUrl       String?
+  bio             String?   @db.Text
+  githubUrl       String?
+  xp              Int       @default(0)
+  level           Int       @default(1)
+  contestRating   Int       @default(1200)
+  currentStreak   Int       @default(0)
+  longestStreak   Int       @default(0)
+  lastActiveDate  DateTime?
+  isActive        Boolean   @default(true)
+  isDemo          Boolean   @default(false)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  accounts             Account[]
+  sessions             Session[]
+  passwordResetTokens  PasswordResetToken[]
+  submissions          Submission[]
+  contestParticipants  ContestParticipant[]
+  discussions          Discussion[]
+  comments             Comment[]
+  likes                Like[]
+  bookmarks            Bookmark[]
+  reportsFiled         Report[]             @relation("ReportsFiled")
+  reportsReviewed      Report[]             @relation("ReportsReviewed")
+  achievements         UserAchievement[]
+  activities           UserActivity[]
+
+  @@index([role])
+  @@index([contestRating(sort: Desc)])
+  @@index([xp(sort: Desc)])
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  provider          String
+  providerAccountId String
+  type              String  @default("oauth")
+  accessToken       String? @db.Text
+  refreshToken      String? @db.Text
+  expiresAt         Int?
+  scope             String?
+  tokenType         String?
+  createdAt         DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  expiresAt DateTime
+  userAgent String?
+  ipAddress String?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  tokenHash String    @unique
+  userId    String
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+// ============================================================
+// PROBLEMS, TOPICS & TEST CASES
+// ============================================================
+
+model Topic {
+  id          String         @id @default(cuid())
+  slug        String         @unique
+  name        String         @unique
+  description String?        @db.Text
+  order       Int            @default(0)
+  createdAt   DateTime       @default(now())
+
+  problems ProblemTopic[]
+}
+
+model Problem {
+  id              String          @id @default(cuid())
+  number          Int             @unique @default(autoincrement())
+  slug            String          @unique
+  title           String
+  difficulty      Difficulty
+  status          ProblemStatus   @default(PUBLISHED)
+  description     String          @db.Text
+  inputFormat     String          @db.Text
+  outputFormat    String          @db.Text
+  constraints     String          @db.Text
+  hints           Json            @default("[]")
+  editorial       String?         @db.Text
+  editorialAccess EditorialAccess @default(AFTER_SOLVE)
+  starterCode     Json
+  companyTags     String[]        @default([])
+  timeLimitMs     Int             @default(2000)
+  memoryLimitKb   Int             @default(262144)
+  isFeatured      Boolean         @default(false)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  topics          ProblemTopic[]
+  testCases       TestCase[]
+  submissions     Submission[]
+  contestProblems ContestProblem[]
+  discussions     Discussion[]
+
+  @@index([difficulty])
+  @@index([status])
+  @@index([isFeatured])
+}
+
+model ProblemTopic {
+  problemId String
+  topicId   String
+
+  problem Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  topic   Topic   @relation(fields: [topicId], references: [id], onDelete: Cascade)
+
+  @@id([problemId, topicId])
+  @@index([topicId])
+}
+
+model TestCase {
+  id             String       @id @default(cuid())
+  problemId      String
+  type           TestCaseType @default(HIDDEN)
+  input          String       @db.Text
+  expectedOutput String       @db.Text
+  explanation    String?      @db.Text
+  order          Int          @default(0)
+  weight         Int          @default(1)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  problem Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@index([problemId, type])
+}
+
+// ============================================================
+// SUBMISSIONS
+// ============================================================
+
+model Submission {
+  id              String              @id @default(cuid())
+  userId          String
+  problemId       String
+  contestId       String?
+  language        ProgrammingLanguage
+  sourceCode      String              @db.Text
+  verdict         Verdict             @default(PENDING)
+  passedCount     Int                 @default(0)
+  totalCount      Int                 @default(0)
+  executionTimeMs Int?
+  memoryUsageKb   Int?
+  errorMessage    String?             @db.Text
+  isFirstAccepted Boolean             @default(false)
+  createdAt       DateTime            @default(now())
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problem Problem  @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  contest Contest? @relation(fields: [contestId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([problemId, verdict])
+  @@index([userId, problemId, verdict])
+  @@index([contestId, userId])
+  @@index([createdAt(sort: Desc)])
+}
+
+// ============================================================
+// CONTESTS
+// ============================================================
+
+model Contest {
+  id          String   @id @default(cuid())
+  slug        String   @unique
+  title       String
+  description String   @db.Text
+  rules       String   @db.Text
+  startTime   DateTime
+  endTime     DateTime
+  isPublished Boolean  @default(true)
+  isDemo      Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  problems     ContestProblem[]
+  participants ContestParticipant[]
+  submissions  Submission[]
+
+  @@index([startTime, endTime])
+  @@index([isPublished])
+}
+
+model ContestProblem {
+  id        String @id @default(cuid())
+  contestId String
+  problemId String
+  label     String // e.g., "A", "B", "C", "D"
+  points    Int    @default(100)
+  order     Int    @default(0)
+
+  contest Contest @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  problem Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@unique([contestId, problemId])
+  @@unique([contestId, label])
+  @@index([problemId])
+}
+
+model ContestParticipant {
+  id             String    @id @default(cuid())
+  contestId      String
+  userId         String
+  score          Int       @default(0)
+  solvedCount    Int       @default(0)
+  penaltyMinutes Int       @default(0)
+  finishTime     DateTime?
+  registeredAt   DateTime  @default(now())
+
+  contest Contest @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([contestId, userId])
+  @@index([contestId, score(sort: Desc), penaltyMinutes(sort: Asc)])
+  @@index([userId])
+}
+
+// ============================================================
+// DISCUSSIONS & MODERATION
+// ============================================================
+
+model Discussion {
+  id        String   @id @default(cuid())
+  authorId  String
+  problemId String?
+  title     String
+  content   String   @db.Text
+  tags      String[] @default([])
+  isPinned  Boolean  @default(false)
+  isLocked  Boolean  @default(false)
+  isHidden  Boolean  @default(false)
+  viewCount Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  author    User       @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  problem   Problem?   @relation(fields: [problemId], references: [id], onDelete: SetNull)
+  comments  Comment[]
+  likes     Like[]
+  bookmarks Bookmark[]
+  reports   Report[]
+
+  @@index([problemId])
+  @@index([authorId])
+  @@index([createdAt(sort: Desc)])
+  @@index([isHidden])
+}
+
+model Comment {
+  id           String   @id @default(cuid())
+  discussionId String
+  authorId     String
+  parentId     String?
+  content      String   @db.Text
+  isHidden     Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  discussion Discussion @relation(fields: [discussionId], references: [id], onDelete: Cascade)
+  author     User       @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  parent     Comment?   @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies    Comment[]  @relation("CommentReplies")
+  likes      Like[]
+  reports    Report[]
+
+  @@index([discussionId, createdAt])
+  @@index([parentId])
+  @@index([authorId])
+}
+
+model Like {
+  id           String   @id @default(cuid())
+  userId       String
+  discussionId String?
+  commentId    String?
+  createdAt    DateTime @default(now())
+
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  discussion Discussion? @relation(fields: [discussionId], references: [id], onDelete: Cascade)
+  comment    Comment?    @relation(fields: [commentId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, discussionId])
+  @@unique([userId, commentId])
+  @@index([discussionId])
+  @@index([commentId])
+}
+
+model Bookmark {
+  id           String   @id @default(cuid())
+  userId       String
+  discussionId String
+  createdAt    DateTime @default(now())
+
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  discussion Discussion @relation(fields: [discussionId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, discussionId])
+  @@index([userId])
+}
+
+model Report {
+  id           String           @id @default(cuid())
+  reporterId   String
+  targetType   ReportTargetType
+  discussionId String?
+  commentId    String?
+  reason       String
+  details      String?          @db.Text
+  status       ReportStatus     @default(OPEN)
+  reviewedById String?
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  reporter   User        @relation("ReportsFiled", fields: [reporterId], references: [id], onDelete: Cascade)
+  reviewedBy User?       @relation("ReportsReviewed", fields: [reviewedById], references: [id], onDelete: SetNull)
+  discussion Discussion? @relation(fields: [discussionId], references: [id], onDelete: Cascade)
+  comment    Comment?    @relation(fields: [commentId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt(sort: Desc)])
+  @@index([reporterId])
+}
+
+// ============================================================
+// GAMIFICATION & ACTIVITY
+// ============================================================
+
+model Achievement {
+  id          String   @id @default(cuid())
+  slug        String   @unique
+  name        String
+  description String
+  icon        String
+  category    String // e.g., "PROBLEMS", "STREAK", "TOPIC", "DIFFICULTY", "CONTEST"
+  topicSlug   String?
+  threshold   Int
+  xpReward    Int      @default(50)
+  createdAt   DateTime @default(now())
+
+  users UserAchievement[]
+}
+
+model UserAchievement {
+  id            String   @id @default(cuid())
+  userId        String
+  achievementId String
+  unlockedAt    DateTime @default(now())
+
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  achievement Achievement @relation(fields: [achievementId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, achievementId])
+  @@index([userId])
+}
+
+model UserActivity {
+  id               String   @id @default(cuid())
+  userId           String
+  date             DateTime @db.Date
+  submissionsCount Int      @default(0)
+  acceptedCount    Int      @default(0)
+  updatedAt        DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, date])
+  @@index([userId, date(sort: Desc)])
+}
