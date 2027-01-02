@@ -15,28 +15,33 @@ export async function GET(request: NextRequest) {
     const problemId = (sp.get("problemId") || "").trim();
     const bookmarkedOnly = sp.get("bookmarked") === "true";
 
-    const where: Prisma.DiscussionWhereInput = {
-      isHidden: false,
-    };
+    const andConditions: Prisma.DiscussionWhereInput[] = [{ isHidden: false }];
 
     if (search) {
-      where.OR = [
-        { title: { contains: search, mode: "insensitive" } },
-        { content: { contains: search, mode: "insensitive" } },
-      ];
+      andConditions.push({
+        OR: [
+          { title: { contains: search, mode: "insensitive" } },
+          { content: { contains: search, mode: "insensitive" } },
+        ],
+      });
     }
     if (tag) {
-      where.tags = { has: tag };
+      andConditions.push({ tags: { has: tag.toLowerCase() } });
     }
     if (problemId) {
-      where.OR = [{ problemId }, { problem: { slug: problemId } }];
+      andConditions.push({
+        OR: [{ problemId }, { problem: { slug: problemId } }],
+      });
     }
-    if (bookmarkedOnly && user) {
-      where.bookmarks = { some: { userId: user.id } };
+    if (bookmarkedOnly) {
+      if (!user) {
+        return NextResponse.json({ discussions: [] });
+      }
+      andConditions.push({ bookmarks: { some: { userId: user.id } } });
     }
 
     const discussions = await prisma.discussion.findMany({
-      where,
+      where: { AND: andConditions },
       orderBy: [{ isPinned: "desc" }, { createdAt: "desc" }],
       take: 50,
       include: {

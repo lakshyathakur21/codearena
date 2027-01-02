@@ -14,7 +14,6 @@ import {
   Play,
   RotateCcw,
   Send,
-  Sparkles,
   Terminal,
   XCircle,
 } from "lucide-react";

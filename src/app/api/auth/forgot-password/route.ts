@@ -44,12 +44,10 @@ export async function POST(request: Request) {
         },
       });
 
-      const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
-      const resetUrl = `${appUrl}/reset-password?token=${rawToken}`;
-
-      // When SMTP is not configured in development, log the link on the server console only.
-      if (process.env.NODE_ENV !== "production" || !process.env.SMTP_HOST) {
-        console.info(`[Password Reset] Reset link for ${user.email}: ${resetUrl}`);
+      // SECURITY: Only log the reset link locally in non-production environments.
+      if (process.env.NODE_ENV !== "production") {
+        const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+        console.info(`[Password Reset DEV] ${user.email}: ${appUrl}/reset-password?token=${rawToken}`);
       }
     }
 

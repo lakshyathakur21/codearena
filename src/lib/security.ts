@@ -15,7 +15,8 @@ export function verifySameOrigin(request: Request): boolean {
     return true;
   }
 
-  const host = request.headers.get("x-forwarded-host") || request.headers.get("host");
+  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const host = forwardedHost || request.headers.get("host");
   const appUrl = process.env.NEXT_PUBLIC_APP_URL;
 
   try {
@@ -56,7 +57,7 @@ export function handleApiError(error: unknown) {
     return jsonError(error.message, error.status, error.details);
   }
 
-  // Handle Prisma unique constraint / not found cleanly
+  // Handle Prisma known request errors cleanly
   if (
     typeof error === "object" &&
     error !== null &&
@@ -66,6 +67,9 @@ export function handleApiError(error: unknown) {
     const code = (error as { code: string }).code;
     if (code === "P2002") {
       return jsonError("A record with this value already exists", 409);
+    }
+    if (code === "P2003") {
+      return jsonError("Referenced record does not exist", 400);
     }
     if (code === "P2025") {
       return jsonError("Requested record was not found", 404);

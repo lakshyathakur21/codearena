@@ -38,10 +38,12 @@ export async function GET(
       return jsonError("Discussion not found", 404);
     }
 
-    await prisma.discussion.update({
-      where: { id: discussion.id },
-      data: { viewCount: { increment: 1 } },
-    });
+    if (!discussion.isHidden) {
+      await prisma.discussion.update({
+        where: { id: discussion.id },
+        data: { viewCount: { increment: 1 } },
+      });
+    }
 
     return NextResponse.json({
       discussion: {

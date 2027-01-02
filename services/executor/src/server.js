@@ -50,16 +50,24 @@ function authenticate(req, res, next) {
   }
   const authHeader = req.headers.authorization || "";
   const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : "";
-  if (
-    token.length !== SERVICE_TOKEN.length ||
-    !crypto.timingSafeEqual(Buffer.from(token), Buffer.from(SERVICE_TOKEN))
-  ) {
+  const a = Buffer.from(token, "utf8");
+  const b = Buffer.from(SERVICE_TOKEN, "utf8");
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
     return res.status(401).json({ error: "Unauthorized" });
   }
   next();
 }
 
-function runDocker(args, stdin, timeoutMs) {
+function forceRemoveContainer(containerName) {
+  try {
+    const killer = spawn("docker", ["rm", "-f", containerName], { stdio: "ignore" });
+    killer.on("error", () => {});
+  } catch {
+    // Ignore cleanup errors
+  }
+}
+
+function runDocker(containerName, args, stdin, timeoutMs) {
   return new Promise((resolve) => {
     const start = Date.now();
     const child = spawn("docker", args, { stdio: ["pipe", "pipe", "pipe"] });
@@ -70,14 +78,19 @@ function runDocker(args, stdin, timeoutMs) {
 
     const timer = setTimeout(() => {
       timedOut = true;
+      forceRemoveContainer(containerName);
       child.kill("SIGKILL");
     }, timeoutMs);
 
     child.stdout.on("data", (chunk) => {
-      if (stdout.length < MAX_BYTES) stdout += chunk.toString("utf8").slice(0, MAX_BYTES - stdout.length);
+      if (stdout.length < MAX_BYTES) {
+        stdout += chunk.toString("utf8").slice(0, MAX_BYTES - stdout.length);
+      }
     });
     child.stderr.on("data", (chunk) => {
-      if (stderr.length < MAX_BYTES) stderr += chunk.toString("utf8").slice(0, MAX_BYTES - stderr.length);
+      if (stderr.length < MAX_BYTES) {
+        stderr += chunk.toString("utf8").slice(0, MAX_BYTES - stderr.length);
+      }
     });
     child.on("close", (code) => {
       clearTimeout(timer);
@@ -108,7 +121,7 @@ function runDocker(args, stdin, timeoutMs) {
 }
 
 app.get("/health", (_req, res) => {
-  res.json({ ok: true, service: "codearena-executor" });
+  res.json({ ok: true, service: "codearena-executor", configured: Boolean(SERVICE_TOKEN) });
 });
 
 app.post("/execute", authenticate, async (req, res) => {
@@ -120,34 +133,52 @@ app.post("/execute", authenticate, async (req, res) => {
   if (typeof sourceCode !== "string" || sourceCode.length === 0 || sourceCode.length > 100_000) {
     return res.status(400).json({ error: "Invalid sourceCode" });
   }
+  if (typeof stdin !== "string" || stdin.length > 200_000) {
+    return res.status(400).json({ error: "Invalid stdin payload" });
+  }
 
   const clampedTimeMs = Math.min(Math.max(Number(timeLimitMs) || 2000, 500), 10000);
   const clampedMemMb = Math.min(Math.max(Math.ceil((Number(memoryLimitKb) || 262144) / 1024), 64), 512);
   const workDir = await fs.mkdtemp(path.join(os.tmpdir(), "ca-exec-"));
   const filePath = path.join(workDir, config.filename);
 
+  const buildFlags = (name) => [
+    "run",
+    "--rm",
+    `--name=${name}`,
+    "--network=none",
+    "--read-only",
+    "--tmpfs=/tmp:rw,noexec,nosuid,size=64m",
+    "--cpus=1.0",
+    `--memory=${clampedMemMb}m`,
+    `--memory-swap=${clampedMemMb}m`,
+    "--pids-limit=64",
+    "--ulimit",
+    "nproc=64:64",
+    "--ulimit",
+    "fsize=10485760:10485760",
+    "--security-opt=no-new-privileges",
+    "--cap-drop=ALL",
+    "-i",
+    "-v",
+    `${workDir}:/work:rw`,
+    "-w",
+    "/work",
+    config.image,
+  ];
+
   try {
+    await fs.chmod(workDir, 0o777);
     await fs.writeFile(filePath, sourceCode, "utf8");
-    const sandboxFlags = [
-      "run",
-      "--rm",
-      "--network=none",
-      "--cpus=1.0",
-      `--memory=${clampedMemMb}m`,
-      `--memory-swap=${clampedMemMb}m`,
-      "--pids-limit=64",
-      "--security-opt=no-new-privileges",
-      "--cap-drop=ALL",
-      "-i",
-      "-v",
-      `${workDir}:/work:rw`,
-      "-w",
-      "/work",
-      config.image,
-    ];
 
     if (config.compileCmd) {
-      const compileResult = await runDocker([...sandboxFlags, ...config.compileCmd], "", 15000);
+      const compileName = `ca-cmp-${crypto.randomBytes(8).toString("hex")}`;
+      const compileResult = await runDocker(
+        compileName,
+        [...buildFlags(compileName), ...config.compileCmd],
+        "",
+        15000
+      );
       if (compileResult.timedOut) {
         return res.json({
           status: "TIME_LIMIT_EXCEEDED",
@@ -170,7 +201,14 @@ app.post("/execute", authenticate, async (req, res) => {
       }
     }
 
-    const execResult = await runDocker([...sandboxFlags, ...config.runCmd], String(stdin), clampedTimeMs + 1000);
+    const runName = `ca-run-${crypto.randomBytes(8).toString("hex")}`;
+    const execResult = await runDocker(
+      runName,
+      [...buildFlags(runName), ...config.runCmd],
+      stdin,
+      clampedTimeMs + 1000
+    );
+
     if (execResult.timedOut) {
       return res.json({
         status: "TIME_LIMIT_EXCEEDED",

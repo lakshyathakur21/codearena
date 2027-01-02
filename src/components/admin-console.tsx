@@ -81,6 +81,15 @@ export function AdminConsole() {
     explanation: "",
   });
 
+  const [newContest, setNewContest] = useState({
+    title: "",
+    description: "",
+    rules: "1. Each solved problem awards points once.\n2. Wrong attempts before AC add a 20-minute penalty.",
+    startTime: "",
+    endTime: "",
+    problemIds: [] as string[],
+  });
+
   const load = useCallback(async () => {
     setLoading(true);
     const res = await fetch("/api/admin/overview");
@@ -162,6 +171,55 @@ export function AdminConsole() {
     });
     if (!res.ok) return toast.error("Could not update report");
     toast.success(`Report marked ${status}`);
+    load();
+  }
+
+  async function createContest(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newContest.startTime || !newContest.endTime) {
+      return toast.error("Start and end times are required");
+    }
+    const labels = "ABCDEFGHIJ";
+    const res = await fetch("/api/admin/contests", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: newContest.title,
+        slug: slugify(newContest.title),
+        description: newContest.description,
+        rules: newContest.rules,
+        startTime: new Date(newContest.startTime).toISOString(),
+        endTime: new Date(newContest.endTime).toISOString(),
+        isPublished: true,
+        problems: newContest.problemIds.map((problemId, idx) => ({
+          problemId,
+          label: labels[idx] || String(idx + 1),
+          points: (idx + 1) * 100,
+          order: idx,
+        })),
+      }),
+    });
+    const json = await res.json();
+    if (!res.ok) {
+      return toast.error(json.error || "Failed to create contest");
+    }
+    toast.success(`Created contest "${newContest.title}"`);
+    setNewContest({
+      title: "",
+      description: "",
+      rules: newContest.rules,
+      startTime: "",
+      endTime: "",
+      problemIds: [],
+    });
+    load();
+  }
+
+  async function deleteContest(id: string) {
+    if (!confirm("Delete this contest?")) return;
+    const res = await fetch(`/api/admin/contests/${id}`, { method: "DELETE" });
+    if (!res.ok) return toast.error("Failed to delete contest");
+    toast.success("Contest deleted");
     load();
   }
 
@@ -419,26 +477,120 @@ export function AdminConsole() {
       )}
 
       {tab === "contests" && (
-        <Card>
-          <CardHeader><CardTitle className="text-base">Contests ({data.contests.length})</CardTitle></CardHeader>
-          <CardContent className="space-y-2.5">
-            {data.contests.map((c) => (
-              <div key={c.id} className="flex items-center justify-between rounded-lg border border-border p-3 text-sm">
-                <div>
-                  <Link href={`/contests/${c.slug}`} className="font-medium hover:text-primary">
-                    {c.title}
-                  </Link>
-                  <p className="text-xs text-muted-foreground">
-                    {new Date(c.startTime).toLocaleString()} — {new Date(c.endTime).toLocaleString()}
-                  </p>
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Plus className="h-4 w-4" /> Create Contest
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={createContest} className="space-y-3">
+                <div className="space-y-1">
+                  <Label>Contest Title</Label>
+                  <Input
+                    value={newContest.title}
+                    onChange={(e) => setNewContest({ ...newContest, title: e.target.value })}
+                    placeholder="Weekly Round #2"
+                    required
+                  />
                 </div>
-                <div className="text-xs text-muted-foreground">
-                  {c._count.problems} problems · {c._count.participants} joined
+                <div className="space-y-1">
+                  <Label>Description</Label>
+                  <Textarea
+                    value={newContest.description}
+                    onChange={(e) => setNewContest({ ...newContest, description: e.target.value })}
+                    required
+                  />
                 </div>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <Label>Start Time</Label>
+                    <Input
+                      type="datetime-local"
+                      value={newContest.startTime}
+                      onChange={(e) => setNewContest({ ...newContest, startTime: e.target.value })}
+                      required
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label>End Time</Label>
+                    <Input
+                      type="datetime-local"
+                      value={newContest.endTime}
+                      onChange={(e) => setNewContest({ ...newContest, endTime: e.target.value })}
+                      required
+                    />
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  <Label>Rules</Label>
+                  <Textarea
+                    value={newContest.rules}
+                    onChange={(e) => setNewContest({ ...newContest, rules: e.target.value })}
+                    required
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label>Attach Problems (click to toggle)</Label>
+                  <div className="max-h-36 overflow-y-auto rounded-lg border border-border p-2 space-y-1 text-xs">
+                    {data.problems.map((p) => {
+                      const selected = newContest.problemIds.includes(p.id);
+                      return (
+                        <label key={p.id} className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={selected}
+                            onChange={() =>
+                              setNewContest({
+                                ...newContest,
+                                problemIds: selected
+                                  ? newContest.problemIds.filter((id) => id !== p.id)
+                                  : [...newContest.problemIds, p.id],
+                              })
+                            }
+                          />
+                          <span>#{p.number} {p.title}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+                <Button type="submit">Create Contest</Button>
+              </form>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader><CardTitle className="text-base">Contests ({data.contests.length})</CardTitle></CardHeader>
+            <CardContent className="space-y-2.5">
+              {data.contests.map((c) => (
+                <div key={c.id} className="flex items-center justify-between gap-2 rounded-lg border border-border p-3 text-sm">
+                  <div>
+                    <Link href={`/contests/${c.slug}`} className="font-medium hover:text-primary">
+                      {c.title}
+                    </Link>
+                    <p className="text-xs text-muted-foreground">
+                      {new Date(c.startTime).toLocaleString()} — {new Date(c.endTime).toLocaleString()}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {c._count.problems} problems · {c._count.participants} joined
+                    </p>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="text-rose-500 shrink-0"
+                    onClick={() => deleteContest(c.id)}
+                    aria-label={`Delete contest ${c.title}`}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        </div>
       )}
 
       {tab === "users" && (

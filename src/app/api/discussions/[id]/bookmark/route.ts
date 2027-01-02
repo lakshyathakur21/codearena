@@ -14,6 +14,14 @@ export async function POST(
     const user = await requireApiUser();
     const { id } = await context.params;
 
+    const discussion = await prisma.discussion.findUnique({
+      where: { id },
+      select: { id: true, isHidden: true },
+    });
+    if (!discussion || discussion.isHidden) {
+      return jsonError("Discussion not found", 404);
+    }
+
     const existing = await prisma.bookmark.findUnique({
       where: { userId_discussionId: { userId: user.id, discussionId: id } },
     });
